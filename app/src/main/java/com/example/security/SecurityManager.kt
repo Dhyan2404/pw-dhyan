@@ -205,6 +205,7 @@ class SecurityManager(private val context: Context) {
         private const val KEY_DEVICE_BLOCKED_REASON = "local_block_reason"
         private const val COL_SESSIONS = "user_sessions"
         private const val COL_NOTIFICATIONS = "push_notifications"
+        private const val COL_WATCH_LOGS = "watch_logs"
         private const val COL_SYSTEM = "system_config"
         private const val DOC_MAINTENANCE = "maintenance_mode"
         private const val TAG = "FreeSecurityManager"
@@ -495,6 +496,54 @@ class SecurityManager(private val context: Context) {
             .set(payload)
             .addOnSuccessListener { onComplete?.invoke(true) }
             .addOnFailureListener { onComplete?.invoke(false) }
+    }
+
+    fun recordWatchProgress(
+        lectureTitle: String,
+        subjectName: String = "",
+        chapterName: String = "",
+        currentTime: Long = 0L,
+        duration: Long = 0L,
+        progressPercent: Int = 0
+    ) {
+        val fs = firestore ?: return
+        val thisDeviceId = getDeviceId()
+        val thisDeviceModel = getDeviceModelName()
+        val now = System.currentTimeMillis()
+        val cleanTitle = lectureTitle.trim().ifBlank { return }
+        val pct = progressPercent.coerceIn(0, 100)
+
+        try {
+            fs.collection(COL_SESSIONS).document(thisDeviceId).set(
+                mapOf(
+                    "deviceId" to thisDeviceId,
+                    "deviceModel" to thisDeviceModel,
+                    "lastActiveTime" to now,
+                    "lastHeartbeat" to now,
+                    "isOnline" to true,
+                    "currentLecture" to cleanTitle,
+                    "currentProgressPercent" to pct
+                ),
+                SetOptions.merge()
+            )
+
+            val docId = "${thisDeviceId}_${cleanTitle.hashCode()}"
+            fs.collection(COL_WATCH_LOGS).document(docId).set(
+                mapOf(
+                    "id" to docId,
+                    "deviceId" to thisDeviceId,
+                    "deviceModel" to thisDeviceModel,
+                    "lectureTitle" to cleanTitle,
+                    "subjectName" to subjectName,
+                    "chapterName" to chapterName,
+                    "currentTime" to currentTime,
+                    "duration" to duration,
+                    "progressPercent" to pct,
+                    "timestamp" to now
+                ),
+                SetOptions.merge()
+            )
+        } catch (_: Exception) {}
     }
 
     fun sendPushNotification(

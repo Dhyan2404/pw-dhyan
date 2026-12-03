@@ -625,7 +625,16 @@ fun BrowserScreen(
                             duration: Double,
                             progressPercent: Double
                         ) {
-                            // No-op: privacy-first free mode
+                            try {
+                                securityManager.recordWatchProgress(
+                                    lectureTitle = lectureTitle ?: "",
+                                    subjectName = subjectName ?: "",
+                                    chapterName = chapterName ?: "",
+                                    currentTime = currentTime.toLong(),
+                                    duration = duration.toLong(),
+                                    progressPercent = progressPercent.toInt()
+                                )
+                            } catch (_: Exception) {}
                         }
 
                         @JavascriptInterface
