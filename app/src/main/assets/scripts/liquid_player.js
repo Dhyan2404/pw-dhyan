@@ -103,6 +103,12 @@
         setInterval(purgeLock, 1500);
     } catch (_) {}
 
+    try {
+        window.alert = function () { };
+        window.confirm = function () { return true; };
+        window.prompt = function () { return null; };
+    } catch (_) {}
+
     /* 0. ANTI-DEBUGGER & DEVTOOLS UNLOCKER */
     try {
         // Prevent anti-debugging scripts from wiping console
@@ -1549,7 +1555,7 @@
                 font-size: 0.72rem !important;
                 border-radius: 999px !important;
             }
-            #c-slides-btn, #c-notes-btn {
+            #c-slides-btn, #c-notes-btn, #c-download-btn {
                 display: flex !important;
                 width: 30px !important;
                 height: 30px !important;
@@ -2159,6 +2165,7 @@
 
             <button class="hub-btn" id="c-slides-btn" title="Lecture Slides (T)"><i class="fas fa-images"></i></button>
             <button class="hub-btn" id="c-notes-btn" title="Download Notes (PDF)"><i class="fas fa-file-pdf"></i></button>
+            <button class="hub-btn" id="c-download-btn" title="Download Lecture / Notes"><i class="fas fa-download"></i></button>
 
             <button class="hub-btn hub-speed-badge" id="c-speed-badge" title="Playback Speed (Click to Toggle Settings)" style="font-family:'JetBrains Mono', monospace; font-size:0.75rem; font-weight:800; min-width:38px; padding:0 6px; color:var(--lq-accent, #38bdf8);">1.0x</button>
 
@@ -4594,6 +4601,32 @@
         }
 
         notesBtn.onclick = directOpenPDF;
+        const downloadBtn = hub.querySelector('#c-download-btn');
+        if (downloadBtn) {
+            downloadBtn.onclick = (e) => {
+                e.stopPropagation();
+                try {
+                    const urlParams = new URLSearchParams(window.location.search);
+                    const rawSrc = (video && (video.currentSrc || video.src)) || urlParams.get('vUrl') || '';
+                    const lowerSrc = String(rawSrc).toLowerCase();
+                    if (rawSrc && !lowerSrc.startsWith('blob:') && !lowerSrc.includes('.m3u8')) {
+                        let vidName = (curTitle || 'Lecture_Video').replace(/[/\\?%*:|"<>]/g, '_');
+                        if (!vidName.toLowerCase().endsWith('.mp4') && !vidName.toLowerCase().endsWith('.webm')) {
+                            vidName += '.mp4';
+                        }
+                        if (window.AndroidPlayerBridge && window.AndroidPlayerBridge.downloadFile) {
+                            window.AndroidPlayerBridge.downloadFile(rawSrc, vidName);
+                            showGlassToast("Downloading lecture video...", "success", "fas fa-download");
+                            return;
+                        }
+                    }
+                    // Fallback to downloading lecture PDF notes if stream is adaptive HLS/blob
+                    directOpenPDF();
+                } catch (err) {
+                    directOpenPDF();
+                }
+            };
+        }
 
         // Global Keyboard Shortcuts (Guarded to prevent stacked listeners across SPA lecture changes)
         if (window._liquidKeydownHandler) {

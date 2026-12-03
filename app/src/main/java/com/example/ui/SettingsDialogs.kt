@@ -1,8 +1,6 @@
 package com.example.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
@@ -39,8 +39,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,9 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.download.DownloadedFilesManager
 import com.example.download.DownloadedItem
-import com.example.security.PortalConfig
-import com.example.security.PortalMaintenanceInfo
-import com.example.security.SecurityManager
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.DarkSurface
@@ -76,12 +71,10 @@ import com.example.ui.theme.TextPrimary
 
 @Composable
 fun AppSettingsDialog(
-    securityManager: SecurityManager,
-    currentPortal: SecurityManager.Portal,
-    portalConfig: PortalConfig = securityManager.getPortalConfig(),
-    onPortalSelected: (SecurityManager.Portal) -> Unit,
+    webView: WebView?,
     onOpenDownloads: () -> Unit,
-    onOpenAdmin: () -> Unit,
+    onOpenAdminControl: () -> Unit,
+    onReloadPortal: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -113,14 +106,14 @@ fun AppSettingsDialog(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = GoldenAccent.copy(alpha = 0.15f),
+                            color = CyberCyan.copy(alpha = 0.15f),
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Public,
                                     contentDescription = "Settings",
-                                    tint = GoldenAccent,
+                                    tint = CyberCyan,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -134,7 +127,7 @@ fun AppSettingsDialog(
                                 )
                             )
                             Text(
-                                text = "Choose Portal Server & Storage",
+                                text = "StudyParcham • Free & Popup-Free",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextMuted
                                 )
@@ -155,10 +148,10 @@ fun AppSettingsDialog(
                     }
                 }
 
-                // Section 1: Portal Server Switcher
+                // Section 1: Single Active Server (StudyParcham Only)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "CHOOSE SERVER PORTAL",
+                        text = "ACTIVE SERVER",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = CyberCyan,
                             fontWeight = FontWeight.Bold,
@@ -166,48 +159,68 @@ fun AppSettingsDialog(
                         )
                     )
 
-                    // Server 1: Server Sun ☀️
-                    val spMaint = portalConfig.isMaintenance(SecurityManager.Portal.STUDYPARCHAM)
-                    val spBlocked = portalConfig.isBlocked(SecurityManager.Portal.STUDYPARCHAM)
-                    PortalServerCard(
-                        title = "Server Sun ☀️",
-                        subtitle = if (spMaint) portalConfig.getMaintenanceMessage(SecurityManager.Portal.STUDYPARCHAM) else "Primary High-Speed Cloud Node",
-                        url = "Encrypted Cloud Core (Node 1)",
-                        isSelected = currentPortal == SecurityManager.Portal.STUDYPARCHAM,
-                        accentColor = CyberCyan,
-                        isMaintenance = spMaint,
-                        isBlocked = spBlocked,
-                        onClick = {
-                            if (spBlocked) {
-                                Toast.makeText(context, "Server Sun is currently disabled by Admin.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                onPortalSelected(SecurityManager.Portal.STUDYPARCHAM)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = CyberCyan.copy(alpha = 0.12f),
+                        border = BorderStroke(1.5.dp, CyberCyan.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "StudyParcham",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            color = CyberCyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = EmeraldSuccess.copy(alpha = 0.22f),
+                                        border = BorderStroke(0.5.dp, EmeraldSuccess.copy(alpha = 0.6f))
+                                    ) {
+                                        Text(
+                                            text = "FREE • ACTIVE",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = EmeraldSuccess,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 9.sp
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Direct StudyParcham Portal • No Popups • No SMS Tracking",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = TextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                )
                             }
-                        }
-                    )
 
-                    // Server 2: Server Moon 🌙
-                    val pwMaint = portalConfig.isMaintenance(SecurityManager.Portal.PWTHOR)
-                    val pwBlocked = portalConfig.isBlocked(SecurityManager.Portal.PWTHOR)
-                    PortalServerCard(
-                        title = "Server Moon 🌙",
-                        subtitle = if (pwMaint) portalConfig.getMaintenanceMessage(SecurityManager.Portal.PWTHOR) else "Ultra-Stream Mirror Node",
-                        url = "Encrypted Cloud Mirror (Node 2)",
-                        isSelected = currentPortal == SecurityManager.Portal.PWTHOR,
-                        accentColor = GoldenAccent,
-                        isMaintenance = pwMaint,
-                        isBlocked = pwBlocked,
-                        onClick = {
-                            if (pwBlocked) {
-                                Toast.makeText(context, "Server Moon is currently disabled by Admin.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                onPortalSelected(SecurityManager.Portal.PWTHOR)
-                            }
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Active",
+                                tint = EmeraldSuccess,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                    )
+                    }
                 }
 
-                // Section 2: Downloads & Offline Files
+                // Section 2: Downloads & Media
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "DOWNLOADS & MEDIA",
@@ -224,9 +237,7 @@ fun AppSettingsDialog(
                         border = BorderStroke(1.dp, GlassBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                onOpenDownloads()
-                            }
+                            .clickable { onOpenDownloads() }
                     ) {
                         Row(
                             modifier = Modifier
@@ -262,7 +273,7 @@ fun AppSettingsDialog(
                                         )
                                     )
                                     Text(
-                                        text = "Access saved PDFs, notes & files",
+                                        text = "Open saved PDFs, notes & videos",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = TextMuted
                                         )
@@ -280,18 +291,15 @@ fun AppSettingsDialog(
                     }
                 }
 
-                // Section 3: App Administration & Share
+                // Section 3: Quick Actions (Reload, Clear Cache & Admin Control)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Direct APK link share
                     Button(
                         onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("PW Dhyan APK Link", SecurityManager.DIRECT_APK_DOWNLOAD_URL)
-                            clipboard.setPrimaryClip(clip)
-                            Toast.makeText(context, "Direct APK Link copied!", Toast.LENGTH_SHORT).show()
+                            onReloadPortal()
+                            onDismiss()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
                         shape = RoundedCornerShape(12.dp),
@@ -300,56 +308,79 @@ fun AppSettingsDialog(
                             .weight(1f)
                             .height(42.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share",
-                                tint = CyberCyan,
-                                modifier = Modifier.size(15.dp)
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Reload",
+                            tint = CyberCyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Reload",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Text(
-                                text = "Share APK",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            )
-                        }
+                        )
                     }
 
-                    // Admin Panel button
                     Button(
                         onClick = {
-                            onOpenAdmin()
+                            try {
+                                webView?.clearCache(true)
+                                Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+                            } catch (_: Exception) {}
+                            onReloadPortal()
+                            onDismiss()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldenAccent.copy(alpha = 0.20f)),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GoldenAccent.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, GlassBorder),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Key,
-                                contentDescription = "Admin",
-                                tint = GoldenAccent,
-                                modifier = Modifier.size(15.dp)
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = "Cache",
+                            tint = GoldenAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Cache",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Text(
-                                text = "Admin",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    color = GoldenAccent,
-                                    fontWeight = FontWeight.Bold
-                                )
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            onOpenAdminControl()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldenAccent.copy(alpha = 0.18f)),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, GoldenAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = "Control",
+                            tint = GoldenAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Control",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = GoldenAccent,
+                                fontWeight = FontWeight.Bold
                             )
-                        }
+                        )
                     }
                 }
             }
@@ -357,138 +388,11 @@ fun AppSettingsDialog(
     }
 }
 
-@Composable
-fun PortalServerCard(
-    title: String,
-    subtitle: String,
-    url: String,
-    isSelected: Boolean,
-    accentColor: Color,
-    isMaintenance: Boolean = false,
-    isBlocked: Boolean = false,
-    onClick: () -> Unit
-) {
-    val borderColor = when {
-        isBlocked -> CrimsonAlert.copy(alpha = 0.6f)
-        isMaintenance -> GoldenAccent.copy(alpha = 0.6f)
-        isSelected -> accentColor.copy(alpha = 0.8f)
-        else -> GlassBorder
-    }
-    val cardBg = when {
-        isBlocked -> DarkSurfaceVariant.copy(alpha = 0.35f)
-        isMaintenance -> GoldenAccent.copy(alpha = 0.08f)
-        isSelected -> accentColor.copy(alpha = 0.12f)
-        else -> DarkSurfaceVariant.copy(alpha = 0.50f)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = cardBg,
-        border = BorderStroke(if (isSelected || isMaintenance || isBlocked) 1.5.dp else 1.dp, borderColor),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            color = if (isBlocked) TextMuted else if (isSelected) accentColor else TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                    if (isBlocked) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = CrimsonAlert.copy(alpha = 0.22f),
-                            border = BorderStroke(0.5.dp, CrimsonAlert.copy(alpha = 0.6f))
-                        ) {
-                            Text(
-                                text = "BLOCKED",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = CrimsonAlert,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.sp
-                                ),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else if (isMaintenance) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = GoldenAccent.copy(alpha = 0.22f),
-                            border = BorderStroke(0.5.dp, GoldenAccent.copy(alpha = 0.6f))
-                        ) {
-                            Text(
-                                text = "MAINTENANCE",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = GoldenAccent,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.sp
-                                ),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else if (isSelected) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = accentColor.copy(alpha = 0.22f),
-                            border = BorderStroke(0.5.dp, accentColor.copy(alpha = 0.6f))
-                        ) {
-                            Text(
-                                text = "ACTIVE",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = accentColor,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.sp
-                                ),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (isMaintenance) GoldenAccent else TextMuted,
-                        fontSize = 11.sp
-                    )
-                )
-                Text(
-                    text = url,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = TextMuted.copy(alpha = 0.7f),
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            RadioButton(
-                selected = isSelected && !isBlocked,
-                onClick = { onClick() },
-                colors = RadioButtonDefaults.colors(
-                    selectedColor = accentColor,
-                    unselectedColor = TextMuted.copy(alpha = 0.4f)
-                ),
-                enabled = !isBlocked
-            )
-        }
-    }
+private enum class DownloadFilter(val label: String) {
+    ALL("All"),
+    PDF("PDFs"),
+    VIDEO("Videos"),
+    OTHER("Other")
 }
 
 @Composable
@@ -497,16 +401,25 @@ fun DownloadedFilesDialog(
 ) {
     val context = LocalContext.current
     var filesList by remember { mutableStateOf(emptyList<DownloadedItem>()) }
-    var isLoading by remember { mutableStateOf(true) }
+    var selectedFilter by remember { mutableStateOf(DownloadFilter.ALL) }
 
     fun refreshFiles() {
-        isLoading = true
-        filesList = DownloadedFilesManager.getDownloadedFiles()
-        isLoading = false
+        filesList = DownloadedFilesManager.getDownloadedFiles(context)
     }
 
     LaunchedEffect(Unit) {
         refreshFiles()
+    }
+
+    val filteredFiles = remember(filesList, selectedFilter) {
+        when (selectedFilter) {
+            DownloadFilter.ALL -> filesList
+            DownloadFilter.PDF -> filesList.filter { it.extension == "pdf" }
+            DownloadFilter.VIDEO -> filesList.filter { it.extension in listOf("mp4", "mkv", "webm", "m4v") }
+            DownloadFilter.OTHER -> filesList.filter {
+                it.extension != "pdf" && it.extension !in listOf("mp4", "mkv", "webm", "m4v")
+            }
+        }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -516,14 +429,14 @@ fun DownloadedFilesDialog(
             border = BorderStroke(1.dp, GlassBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 620.dp)
+                .heightIn(max = 640.dp)
                 .padding(12.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Header
                 Row(
@@ -558,7 +471,7 @@ fun DownloadedFilesDialog(
                                 )
                             )
                             Text(
-                                text = "Stored in Mobile Download Folder (${filesList.size})",
+                                text = "Mobile Downloads (${filesList.size})",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextMuted
                                 )
@@ -592,8 +505,33 @@ fun DownloadedFilesDialog(
                     }
                 }
 
+                // Filter Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DownloadFilter.values().forEach { filter ->
+                        val active = selectedFilter == filter
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) CyberCyan.copy(alpha = 0.22f) else DarkSurfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, if (active) CyberCyan else GlassBorder),
+                            modifier = Modifier.clickable { selectedFilter = filter }
+                        ) {
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (active) CyberCyan else TextMuted,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
                 // File List or Empty State
-                if (filesList.isEmpty()) {
+                if (filteredFiles.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -618,7 +556,7 @@ fun DownloadedFilesDialog(
                                 )
                             )
                             Text(
-                                text = "Click 'View' or 'Notes' on lectures to download PDFs",
+                                text = "Tap Notes, PDFs, or Download in StudyParcham to save files",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextMuted.copy(alpha = 0.7f),
                                     fontSize = 11.sp
@@ -633,14 +571,19 @@ fun DownloadedFilesDialog(
                             .weight(1f, fill = false),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filesList) { item ->
+                        items(filteredFiles, key = { it.id }) { item ->
                             DownloadedItemRow(
                                 item = item,
                                 onOpen = {
-                                    DownloadedFilesManager.openFile(context, item.file)
+                                    DownloadedFilesManager.openFile(context, item)
                                 },
                                 onShare = {
-                                    DownloadedFilesManager.shareFile(context, item.file)
+                                    DownloadedFilesManager.shareFile(context, item)
+                                },
+                                onDelete = {
+                                    if (DownloadedFilesManager.deleteFile(context, item)) {
+                                        refreshFiles()
+                                    }
                                 }
                             )
                         }
@@ -687,20 +630,21 @@ fun DownloadedFilesDialog(
 fun DownloadedItemRow(
     item: DownloadedItem,
     onOpen: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val isPdf = item.extension == "pdf"
-    val isVideo = item.extension in listOf("mp4", "mkv", "webm")
+    val isVideo = item.extension in listOf("mp4", "mkv", "webm", "m4v")
     val fileIcon = if (isPdf) Icons.Default.PictureAsPdf else if (isVideo) Icons.Default.VideoFile else Icons.Default.Folder
     val iconColor = if (isPdf) CrimsonAlert else if (isVideo) CyberCyan else GoldenAccent
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = DarkSurfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, GlassBorder),
+        border = BorderStroke(1.dp, if (item.isInProgress) CyberCyan.copy(alpha = 0.6f) else GlassBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onOpen() }
+            .clickable { if (!item.isInProgress) onOpen() }
     ) {
         Row(
             modifier = Modifier
@@ -741,9 +685,9 @@ fun DownloadedItemRow(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = item.sizeFormatted,
+                            text = if (item.isInProgress) "${item.progressPercent}% • ${item.sizeFormatted}" else item.sizeFormatted,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = TextMuted,
+                                color = if (item.isInProgress) CyberCyan else TextMuted,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -763,29 +707,43 @@ fun DownloadedItemRow(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(
-                    onClick = onShare,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Share",
-                        tint = TextMuted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
+            if (!item.isInProgress) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(
+                        onClick = onShare,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share",
+                            tint = TextMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
 
-                IconButton(
-                    onClick = onOpen,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.OpenInNew,
-                        contentDescription = "Open",
-                        tint = CyberCyan,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    IconButton(
+                        onClick = onOpen,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = "Open",
+                            tint = CyberCyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete",
+                            tint = CrimsonAlert.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }

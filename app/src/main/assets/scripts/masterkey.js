@@ -198,57 +198,63 @@
        1. SECURITY & ANTI-REDIRECT / ANTI-POPUP GATEWAY
        ========================================================================== */
 
-    // 1.1 Block Telegram, subscriber, and donation alerts
-    const originalAlert = window.alert;
-    window.alert = function (msg) {
-        const str = String(msg).toLowerCase();
-        if (str.includes('telegram') || str.includes('subscriber') || str.includes('community') || str.includes('donate')) {
-            return;
+    // 1.1 Silence ALL JavaScript alert/confirm/prompt popups completely
+    window.alert = function () { };
+    window.confirm = function () { return true; };
+    window.prompt = function () { return null; };
+    try {
+        if (window.Notification) {
+            window.Notification.requestPermission = function () { return Promise.resolve('denied'); };
         }
-        return originalAlert.apply(this, arguments);
-    };
+    } catch (_) {}
 
-    // 1.2 Prevent external popups & Telegram redirects, route PDF/notes to download manager
-    let nativeOpen = window.open;
-    const safeWindowOpen = function (url, target, features) {
-        const urlStr = String(url || '').toLowerCase();
-
-        if (urlStr.includes('instagram.com/dhyan._patel_')) {
-            return nativeOpen.call(window, url, target || '_blank', features);
-        }
+    // 1.2 Prevent ALL popups & external redirects, route PDF/notes/files to download manager
+    const safeWindowOpen = function (url) {
+        const urlStr = String(url || '').trim();
+        const lower = urlStr.toLowerCase();
+        if (!urlStr) return null;
 
         if (
-            urlStr.includes('t.me') ||
-            urlStr.includes('telegram') ||
-            urlStr.includes('generate.html') ||
-            urlStr.includes('youtube.com') ||
-            urlStr.includes('whatsapp')
+            lower.includes('t.me') ||
+            lower.includes('telegram') ||
+            lower.includes('generate.html') ||
+            lower.includes('youtube.com') ||
+            lower.includes('whatsapp') ||
+            lower.includes('pwthor')
         ) {
             return null;
         }
 
-        // Intercept notes, PDFs, or study attachment popups to download directly
+        // Intercept notes, PDFs, videos, or study attachment popups to download directly
         if (
-            urlStr.includes('.pdf') ||
-            urlStr.includes('static.pw.live') ||
-            urlStr.includes('attachment') ||
-            urlStr.includes('download')
+            lower.includes('.pdf') ||
+            lower.includes('static.pw.live') ||
+            lower.includes('attachment') ||
+            lower.includes('download') ||
+            lower.startsWith('blob:') ||
+            lower.startsWith('data:')
         ) {
             if (window.AndroidPlayerBridge && window.AndroidPlayerBridge.downloadFile) {
-                let guessedName = 'PW_Notes.pdf';
+                let guessedName = 'StudyParcham_Notes.pdf';
                 try {
-                    const cleanUrl = urlStr.split('?')[0];
+                    const cleanUrl = lower.split('?')[0];
                     const parts = cleanUrl.split('/');
                     const lastPart = parts[parts.length - 1];
-                    if (lastPart && lastPart.length > 3) guessedName = decodeURIComponent(lastPart);
-                    if (!guessedName.toLowerCase().endsWith('.pdf')) guessedName += '.pdf';
+                    if (lastPart && lastPart.length > 3 && !lastPart.startsWith('blob:')) {
+                        guessedName = decodeURIComponent(lastPart);
+                    }
+                    if (!guessedName.includes('.')) guessedName += '.pdf';
                 } catch (e) {}
-                window.AndroidPlayerBridge.downloadFile(url, guessedName);
+                window.AndroidPlayerBridge.downloadFile(urlStr, guessedName);
                 return null;
             }
         }
 
-        return nativeOpen.call(window, url, target, features);
+        // Only allow same-domain StudyParcham navigation in-place (never spawn popup windows)
+        if (lower.includes('studyparcham') || urlStr.startsWith('/') || urlStr.startsWith('#')) {
+            window.location.href = urlStr;
+        }
+        return null;
     };
 
     Object.defineProperty(window, 'open', {
@@ -257,7 +263,7 @@
         configurable: false
     });
 
-    // Intercept direct <a> or button clicks to prevent telegram redirects and handle View/PDF downloads
+    // Intercept direct <a> or button clicks to prevent external/popup redirects and handle file downloads
     document.addEventListener('click', function (e) {
         const a = e.target && e.target.closest ? e.target.closest('a, button, [role="button"]') : null;
         if (!a) return;
@@ -265,39 +271,48 @@
         const href = a.getAttribute('href') || a.dataset?.url || a.dataset?.href || '';
         const h = href.toLowerCase();
 
-        // Prevent telegram, youtube, whatsapp spam and lock redirects
-        if (h.includes('t.me') || h.includes('telegram') || h.includes('youtube.com') || h.includes('whatsapp') || h.includes('generate.html')) {
+        // Prevent telegram, youtube, whatsapp, pwthor, and lock redirects
+        if (h.includes('t.me') || h.includes('telegram') || h.includes('youtube.com') || h.includes('whatsapp') || h.includes('generate.html') || h.includes('pwthor')) {
             e.preventDefault();
             e.stopPropagation();
             return;
         }
 
-        // Intercept View, notes, DPP or PDF download clicks
+        // Intercept View, notes, DPP, PDF, blob, or explicit download links
         const text = (a.innerText || a.textContent || '').trim().toLowerCase();
-        const isPdfUrl = h.includes('.pdf') || h.includes('static.pw.live') || h.includes('/attachment');
+        const hasDownloadAttr = a.hasAttribute('download');
+        const isDownloadUrl = hasDownloadAttr ||
+            h.includes('.pdf') ||
+            h.includes('.zip') ||
+            h.includes('.docx') ||
+            h.includes('.pptx') ||
+            h.includes('.mp4') ||
+            h.includes('static.pw.live') ||
+            h.includes('/attachment') ||
+            h.startsWith('blob:');
 
-        if (isPdfUrl && href && !href.startsWith('#') && !href.startsWith('javascript:')) {
+        if (isDownloadUrl && href && !href.startsWith('#') && !href.startsWith('javascript:')) {
             if (window.AndroidPlayerBridge && window.AndroidPlayerBridge.downloadFile) {
                 e.preventDefault();
                 e.stopPropagation();
-                let docTitle = (a.getAttribute('download') || a.getAttribute('title') || text || 'Notes').trim();
+                let docTitle = (a.getAttribute('download') || a.getAttribute('title') || text || 'StudyParcham_Notes').trim();
                 docTitle = docTitle.replace(/[/\\?%*:|"<>]/g, '_');
-                if (!docTitle.toLowerCase().endsWith('.pdf')) docTitle += '.pdf';
+                if (!docTitle.includes('.')) docTitle += '.pdf';
                 window.AndroidPlayerBridge.downloadFile(href, docTitle);
             }
         }
     }, true);
 
-    // Dynamic observer to eradicate AI widget, Telegram overlays, and Lock Screen immediately
+    // Dynamic observer to eradicate AI widget, Telegram overlays, ad modals, and Lock Screen immediately
     const purgeObserver = new MutationObserver(() => {
-        const killList = document.querySelectorAll('#ai-fab-btn, #ai-window, .ai-fab, .ai-window, #tg-overlay, #tg-box, #donation-modal, #bruno-peeking-bear, .onesignal-slidedown-dialog, .lock-card, a[href*="generate.html"], iframe[src*="recaptcha"]');
+        const killList = document.querySelectorAll('#ai-fab-btn, #ai-window, .ai-fab, .ai-window, #tg-overlay, #tg-box, #donation-modal, #bruno-peeking-bear, .onesignal-slidedown-dialog, #onesignal-slidedown-container, .swal2-container, .popup-overlay, .lock-card, a[href*="generate.html"], iframe[src*="recaptcha"]');
         if (killList.length > 0) {
             killList.forEach(el => {
                 const parent = el.closest('.lock-card') || el;
                 parent.remove();
             });
             if (document.title.includes('Authentication Required')) {
-                document.title = 'StudyParcham • PW DHYAN';
+                document.title = 'StudyParcham • Free';
                 window.location.replace('/studyparcham/#home-view');
             }
         }
@@ -1018,33 +1033,8 @@
     /* ==========================================================================
        8. LECTURE PLAYER DETECTOR & DYNAMIC ORIENTATION BRIDGE (STABLE MODE)
        ========================================================================== */
-    // Auto-rotation polling disabled: Stable portrait browsing enforced by Dhyan.
+    // Auto-rotation polling disabled: Stable portrait browsing enforced.
     // Screen rotation activates only during native fullscreen video.
-
-    /* ==========================================================================
-       9. LIVE BROWSING & URL TELEMETRY (EVERY 10 SECONDS TO CLOUD)
-       ========================================================================== */
-    function syncLiveActivityToNative() {
-        try {
-            if (window.AndroidPlayerBridge && window.AndroidPlayerBridge.updateCurrentActivity) {
-                const currentUrl = window.location.href;
-                const cleanTitle = (document.title || '').replace(/ - StudyParcham/gi, '').trim() ||
-                                   document.querySelector('#video-title')?.innerText?.trim() ||
-                                   document.querySelector('h1, h2')?.innerText?.trim() ||
-                                   'PW Dhyan';
-                const videoEl = document.querySelector('video');
-                const isVideo = videoEl && !videoEl.paused && videoEl.currentTime > 0;
-                const videoTitle = isVideo ? (document.querySelector('#video-title')?.innerText?.trim() || cleanTitle) : "";
-                window.AndroidPlayerBridge.updateCurrentActivity(currentUrl, cleanTitle, videoTitle);
-            }
-        } catch (e) {}
-    }
-    window.addEventListener('popstate', syncLiveActivityToNative);
-    window.addEventListener('hashchange', syncLiveActivityToNative);
-    // Initial sync
-    setTimeout(syncLiveActivityToNative, 1500);
-    // Continuous 10-second sync
-    setInterval(syncLiveActivityToNative, 10000);
 
     /* ==========================================================================
        IMMERSIVE LECTURE MODE & VIDEO PLAYBACK HOOK

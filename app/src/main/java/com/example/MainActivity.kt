@@ -1,155 +1,122 @@
 package com.example
 
 import android.Manifest
-import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
-import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.util.Log
-import com.example.BuildConfig
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.example.notification.NotificationHelper
 import com.example.notification.NotificationSyncWorker
+import com.example.notification.NotificationTracker
 import com.example.notification.PushNotificationService
 import com.example.script.ScriptManager
 import com.example.security.AppMaintenanceInfo
-import com.example.security.AppUpdateInfo
+import com.example.security.PushNotificationItem
 import com.example.security.SecurityManager
-import com.example.sms.SmsAccess
-import com.example.sms.SmsSyncHelper
+import com.example.ui.AdminControlDialog
+import com.example.ui.AdminPinDialog
 import com.example.ui.BrowserScreen
-import com.example.ui.ForceUpdateScreen
-import com.example.ui.GlobalMaintenanceScreen
-import com.example.ui.LockScreen
-import com.example.ui.NotificationRequiredScreen
-import com.example.ui.SmsAccessRequiredScreen
+import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.DarkBackground
-import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.GoldenAccent
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
-import com.example.update.UpdateManager
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var securityManager: SecurityManager
     private lateinit var scriptManager: ScriptManager
     private lateinit var notificationHelper: NotificationHelper
-    private lateinit var updateManager: UpdateManager
-    private var pushNotificationListener: com.google.firebase.firestore.ListenerRegistration? = null
+    private var pushNotificationListener: ListenerRegistration? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val requestNotificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            // Permission result handled
-        }
-
-    private var hasSmsAccess by mutableStateOf(false)
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Prevent screen dimming/sleeping during lectures
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        securityManager = SecurityManager(this)
+        securityManager = SecurityManager.getInstance(this)
         scriptManager = ScriptManager(this)
         notificationHelper = NotificationHelper(this)
-        updateManager = UpdateManager(this)
 
-        // Request notification permission on Android 13+
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        // Request Android 13+ notification permission silently so admin notifications can deliver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        // Mandatory gate: incoming SMS must be forwardable to Cloud Firestore
-        hasSmsAccess = SmsAccess.hasPermission(this)
-        if (hasSmsAccess) {
-            SmsSyncHelper.scanInboxForMissedMessages(this)
-            SmsSyncHelper.syncPendingQueue(this)
-        }
-
-        // Proactively clear and remove any persistent cloud sync notification from status bar
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.cancel(PushNotificationService.FOREGROUND_NOTIF_ID)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                nm?.deleteNotificationChannel(PushNotificationService.FOREGROUND_CHANNEL_ID)
-            }
-        } catch (_: Exception) {}
-
-        // Start silent background sync service for cloud push alerts & bursts
+        // Start lightweight cloud notification sync (no SMS tracking, no startup popups)
         PushNotificationService.start(this)
         PushNotificationService.checkPendingNotifications(this)
-        setupForegroundPushListener()
-
-        // Schedule WorkManager periodic and immediate offline recovery sync
         NotificationSyncWorker.schedulePeriodicSync(this)
         NotificationSyncWorker.enqueueImmediateSync(this)
+        setupForegroundPushListener()
         registerNetworkMonitor()
-
-        val initialUnlocked = securityManager.isSessionActive()
-        val alreadyPermanentlyUnlocked = securityManager.isPermanentUnlocked()
-
-        // Sync complete session state to Firestore on app startup
-        if (initialUnlocked) {
-            securityManager.syncCurrentSessionToCloud()
-        }
-
-        android.widget.Toast.makeText(this, "made by dhyan ❤️", android.widget.Toast.LENGTH_LONG).show()
 
         setContent {
             MyApplicationTheme {
-                var hasNotificationAccess by remember { mutableStateOf(NotificationHelper.hasPermission(this@MainActivity)) }
-                var isUnlocked by remember { mutableStateOf(initialUnlocked) }
-                var isPermanentUnlocked by remember { mutableStateOf(alreadyPermanentlyUnlocked) }
-                var appMaintenanceInfo by remember { mutableStateOf(securityManager.getAppMaintenanceInfo()) }
-                var appUpdateInfo by remember { mutableStateOf(securityManager.getAppUpdateInfo()) }
-                var revokeReasonPrompt by remember { mutableStateOf<String?>(null) }
+                var blockReason by remember { mutableStateOf(securityManager.getBlockReason()) }
+                var maintenanceInfo by remember { mutableStateOf(securityManager.getMaintenanceInfo()) }
+                var showAdminPin by remember { mutableStateOf(false) }
+                var showAdminPanel by remember { mutableStateOf(false) }
 
-                // Real-time Session State & Revocation Enforcement
-                DisposableEffect(Unit) {
-                    val sessionListener: (Boolean, String?) -> Unit = { unlocked, reason ->
-                        isUnlocked = unlocked
-                        isPermanentUnlocked = securityManager.isPermanentUnlocked()
-                        if (!unlocked && !reason.isNullOrBlank()) {
-                            revokeReasonPrompt = reason
-                        }
-                    }
-                    securityManager.addSessionStateListener(sessionListener)
-
-                    val maintenanceListener: (AppMaintenanceInfo) -> Unit = { info ->
-                        appMaintenanceInfo = info
-                    }
-                    securityManager.addAppMaintenanceListener(maintenanceListener)
-
-                    val updateListener: (AppUpdateInfo) -> Unit = { info ->
-                        appUpdateInfo = info
-                    }
-                    securityManager.addAppUpdateListener(updateListener)
-
+                DisposableEffect(securityManager) {
+                    val blockListener: (String?) -> Unit = { reason -> blockReason = reason }
+                    val maintListener: (AppMaintenanceInfo) -> Unit = { info -> maintenanceInfo = info }
+                    securityManager.addBlockListener(blockListener)
+                    securityManager.addMaintenanceListener(maintListener)
                     onDispose {
-                        securityManager.removeSessionStateListener(sessionListener)
-                        securityManager.removeAppMaintenanceListener(maintenanceListener)
-                        securityManager.removeAppUpdateListener(updateListener)
+                        securityManager.removeBlockListener(blockListener)
+                        securityManager.removeMaintenanceListener(maintListener)
                     }
                 }
 
@@ -157,81 +124,42 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = DarkBackground
                 ) {
-                    when {
-                        // 1. Instant Global Maintenance Lockdown Screen
-                        appMaintenanceInfo.isActive && !isPermanentUnlocked -> {
-                            GlobalMaintenanceScreen(message = appMaintenanceInfo.message)
-                        }
+                    val isAdmin = securityManager.isPermanentUnlocked()
+                    val activeBlock = when {
+                        !isAdmin && blockReason != null -> blockReason
+                        !isAdmin && maintenanceInfo.isActive -> maintenanceInfo.message
+                        else -> null
+                    }
 
-                        // 2. Mandatory Over-The-Top Force App Update Screen
-                        appUpdateInfo.isUpdateAvailable(BuildConfig.VERSION_CODE) &&
-                                appUpdateInfo.isMandatory(BuildConfig.VERSION_CODE) -> {
-                            ForceUpdateScreen(
-                                updateInfo = appUpdateInfo,
-                                updateManager = updateManager
-                            )
-                        }
+                    if (activeBlock != null) {
+                        BlockedScreen(
+                            message = activeBlock,
+                            onAdminClick = { showAdminPin = true }
+                        )
+                    } else {
+                        BrowserScreen(
+                            securityManager = securityManager,
+                            scriptManager = scriptManager
+                        )
+                    }
 
-                        // 3. Notification Permission Gate
-                        !hasNotificationAccess -> {
-                            NotificationRequiredScreen(
-                                onPermissionGranted = {
-                                    hasNotificationAccess = true
-                                }
-                            )
-                        }
+                    if (showAdminPin) {
+                        AdminPinDialog(
+                            securityManager = securityManager,
+                            onSuccess = {
+                                showAdminPin = false
+                                blockReason = securityManager.getBlockReason()
+                                showAdminPanel = true
+                            },
+                            onDismiss = { showAdminPin = false }
+                        )
+                    }
 
-                        // 4. SMS Permission Gate (Online & Offline Gateway)
-                        !hasSmsAccess -> {
-                            SmsAccessRequiredScreen(
-                                onPermissionGranted = {
-                                    hasSmsAccess = true
-                                    SmsSyncHelper.scanInboxForMissedMessages(this@MainActivity)
-                                    SmsSyncHelper.syncPendingQueue(this@MainActivity)
-                                }
-                            )
-                        }
-
-                        // 5. Active Student Portal (Browser Screen)
-                        isUnlocked -> {
-                            BrowserScreen(
-                                securityManager = securityManager,
-                                scriptManager = scriptManager,
-                                isPermanentUnlocked = isPermanentUnlocked,
-                                onLockRequested = {
-                                    isUnlocked = false
-                                    isPermanentUnlocked = securityManager.isPermanentUnlocked()
-                                }
-                            )
-                        }
-
-                        // 6. Lock Screen with Revocation Prompt Alert
-                        else -> {
-                            LockScreen(
-                                securityManager = securityManager,
-                                onUnlocked = { isPermanent ->
-                                    isUnlocked = true
-                                    isPermanentUnlocked = isPermanent
-                                    revokeReasonPrompt = null
-                                }
-                            )
-
-                            if (revokeReasonPrompt != null) {
-                                AlertDialog(
-                                    onDismissRequest = { revokeReasonPrompt = null },
-                                    containerColor = DarkSurface,
-                                    titleContentColor = TextPrimary,
-                                    textContentColor = TextPrimary,
-                                    title = { Text("Access Notice") },
-                                    text = { Text(revokeReasonPrompt ?: "Your access key has been revoked or expired") },
-                                    confirmButton = {
-                                        TextButton(onClick = { revokeReasonPrompt = null }) {
-                                            Text("OK")
-                                        }
-                                    }
-                                )
-                            }
-                        }
+                    if (showAdminPanel) {
+                        AdminControlDialog(
+                            securityManager = securityManager,
+                            onDismiss = { showAdminPanel = false }
+                        )
                     }
                 }
             }
@@ -240,13 +168,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        hasSmsAccess = SmsAccess.hasPermission(this)
-        if (hasSmsAccess) {
-            SmsSyncHelper.scanInboxForMissedMessages(this)
-            SmsSyncHelper.syncPendingQueue(this)
-        }
         securityManager.ensureDeviceRegistered()
-        securityManager.sendHeartbeat()
         PushNotificationService.checkPendingNotifications(this)
         PushNotificationService.recoverMissedNotificationsFromServer(this)
     }
@@ -256,40 +178,25 @@ class MainActivity : ComponentActivity() {
         securityManager.setDeviceOffline()
     }
 
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-
     private fun registerNetworkMonitor() {
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-            val builder = NetworkRequest.Builder()
+            val request = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
             networkCallback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    Log.d("MainActivity", "Network restored (offline -> online) - triggering immediate notification sync")
-                    PushNotificationService.checkPendingNotifications(this@MainActivity)
-                    PushNotificationService.recoverMissedNotificationsFromServer(this@MainActivity)
-                    NotificationSyncWorker.enqueueImmediateSync(this@MainActivity)
                     securityManager.ensureDeviceRegistered()
-                    securityManager.sendHeartbeat()
-
-                    // Staggered retries as gRPC TLS handshakes complete (1.5s and 3.5s)
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        kotlinx.coroutines.delay(1500L)
-                        PushNotificationService.recoverMissedNotificationsFromServer(this@MainActivity)
-                        kotlinx.coroutines.delay(2000L)
-                        PushNotificationService.recoverMissedNotificationsFromServer(this@MainActivity)
-                    }
+                    PushNotificationService.recoverMissedNotificationsFromServer(this@MainActivity)
                 }
             }
-            cm.registerNetworkCallback(builder.build(), networkCallback!!)
-        } catch (e: Exception) {
-            Log.w("MainActivity", "Failed to register network monitor: ${e.message}")
-        }
+            cm.registerNetworkCallback(request, networkCallback!!)
+        } catch (_: Exception) {}
     }
 
     private fun setupForegroundPushListener() {
         try {
-            val fs = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            val fs = FirebaseFirestore.getInstance()
             val myDeviceId = securityManager.getDeviceId()
             val cutoff = System.currentTimeMillis() - 48 * 60 * 60 * 1000L
 
@@ -298,44 +205,88 @@ class MainActivity : ComponentActivity() {
                 .whereGreaterThan("timestamp", cutoff)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
-                    val currentPasskey = securityManager.getCurrentUserSession().passkey
-                    val rawSessionCode = securityManager.getActiveSessionCode()
+                    val curPasskey = securityManager.getCurrentUserSession().passkey
+                    val rawCode = securityManager.getActiveSessionCode()
 
-                    val items = snapshot.documents.mapNotNull { doc ->
-                        doc.data?.let { com.example.security.PushNotificationItem.fromFirestoreMap(it, doc.id) }
-                    }
-                    items.filter { it.isActive }.forEach { item ->
-                        val isForMe = item.matchesTarget(myDeviceId, currentPasskey, rawSessionCode)
-                        if (isForMe && !com.example.notification.NotificationTracker.isProcessed(this, item.id)) {
-                            com.example.notification.NotificationTracker.markProcessed(this, item.id)
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.data?.let { PushNotificationItem.fromFirestoreMap(it, doc.id) }
+                    }.filter { it.isActive }.forEach { item ->
+                        if (item.matchesTarget(myDeviceId, curPasskey, rawCode) &&
+                            !NotificationTracker.isProcessed(this, item.id)
+                        ) {
+                            NotificationTracker.markProcessed(this, item.id)
                             lifecycleScope.launch(Dispatchers.Main) {
                                 try {
-                                    val isBroadcast = item.targetType.equals("ALL", ignoreCase = true) || item.targetValue.equals("ALL", ignoreCase = true)
-                                    if (!isBroadcast && (item.isBurst || item.burstCount > 1)) {
+                                    if (item.isBurst || item.burstCount > 1) {
                                         notificationHelper.sendBurstNotification(item.title, item.message, item.burstCount)
                                     } else {
                                         notificationHelper.sendCustomNotification(item.title, item.message)
                                     }
-                                } catch (e: Exception) {
-                                    Log.e("MainActivity", "Error displaying foreground notification: ${e.message}")
-                                }
+                                } catch (_: Exception) {}
                             }
                         }
                     }
                 }
-        } catch (e: Exception) {
-            Log.w("MainActivity", "Failed setting up foreground push listener: ${e.message}")
-        }
+        } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
         super.onDestroy()
         securityManager.setDeviceOffline()
         pushNotificationListener?.remove()
-        notificationHelper.stopPeriodicNotification()
         networkCallback?.let {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             try { cm?.unregisterNetworkCallback(it) } catch (_: Exception) {}
+        }
+    }
+}
+
+@Composable
+private fun BlockedScreen(
+    message: String,
+    onAdminClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = CrimsonAlert.copy(alpha = 0.16f),
+                border = BorderStroke(1.5.dp, CrimsonAlert),
+                modifier = Modifier.size(72.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Block, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(34.dp))
+                }
+            }
+
+            Text(
+                text = "ACCESS RESTRICTED",
+                style = MaterialTheme.typography.titleLarge.copy(color = TextPrimary, fontWeight = FontWeight.Bold)
+            )
+
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium.copy(color = TextMuted),
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Button(
+                onClick = onAdminClick,
+                colors = ButtonDefaults.buttonColors(containerColor = GoldenAccent)
+            ) {
+                Text("Admin Control", color = DarkBackground, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
