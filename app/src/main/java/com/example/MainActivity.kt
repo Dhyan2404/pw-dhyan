@@ -52,11 +52,14 @@ import com.example.notification.NotificationTracker
 import com.example.notification.PushNotificationService
 import com.example.script.ScriptManager
 import com.example.security.AppMaintenanceInfo
+import com.example.security.AppUpdateInfo
 import com.example.security.PushNotificationItem
 import com.example.security.SecurityManager
 import com.example.ui.AdminControlDialog
 import com.example.ui.AdminPinDialog
 import com.example.ui.BrowserScreen
+import com.example.ui.GlobalUpdateDialog
+import com.example.update.UpdateManager
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.DarkBackground
 import com.example.ui.theme.GoldenAccent
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var securityManager: SecurityManager
     private lateinit var scriptManager: ScriptManager
     private lateinit var notificationHelper: NotificationHelper
+    private lateinit var updateManager: UpdateManager
     private var pushNotificationListener: ListenerRegistration? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -86,6 +90,7 @@ class MainActivity : ComponentActivity() {
         securityManager = SecurityManager.getInstance(this)
         scriptManager = ScriptManager(this)
         notificationHelper = NotificationHelper(this)
+        updateManager = UpdateManager(this)
 
         // Request Android 13+ notification permission silently so admin notifications can deliver
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -106,17 +111,23 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme {
                 var blockReason by remember { mutableStateOf(securityManager.getBlockReason()) }
                 var maintenanceInfo by remember { mutableStateOf(securityManager.getMaintenanceInfo()) }
+                var appUpdateInfo by remember { mutableStateOf(securityManager.getAppUpdateInfo()) }
+                var dismissedUpdateVersion by remember { mutableStateOf(0) }
+                var showManualUpdateDialog by remember { mutableStateOf(false) }
                 var showAdminPin by remember { mutableStateOf(false) }
                 var showAdminPanel by remember { mutableStateOf(false) }
 
                 DisposableEffect(securityManager) {
                     val blockListener: (String?) -> Unit = { reason -> blockReason = reason }
                     val maintListener: (AppMaintenanceInfo) -> Unit = { info -> maintenanceInfo = info }
+                    val updateListener: (AppUpdateInfo) -> Unit = { info -> appUpdateInfo = info }
                     securityManager.addBlockListener(blockListener)
                     securityManager.addMaintenanceListener(maintListener)
+                    securityManager.addAppUpdateListener(updateListener)
                     onDispose {
                         securityManager.removeBlockListener(blockListener)
                         securityManager.removeMaintenanceListener(maintListener)
+                        securityManager.removeAppUpdateListener(updateListener)
                     }
                 }
 
@@ -139,7 +150,35 @@ class MainActivity : ComponentActivity() {
                     } else {
                         BrowserScreen(
                             securityManager = securityManager,
-                            scriptManager = scriptManager
+                            scriptManager = scriptManager,
+                            onCheckUpdate = { showManualUpdateDialog = true }
+                        )
+                    }
+
+                    val hasNewGlobalUpdate = appUpdateInfo.isUpdateAvailable(BuildConfig.VERSION_CODE)
+                    val shouldShowGlobalUpdate = showManualUpdateDialog ||
+                        (hasNewGlobalUpdate && (appUpdateInfo.isMandatory(BuildConfig.VERSION_CODE) || dismissedUpdateVersion != appUpdateInfo.latestVersionCode))
+
+                    if (shouldShowGlobalUpdate && hasNewGlobalUpdate) {
+                        GlobalUpdateDialog(
+                            updateInfo = appUpdateInfo,
+                            updateManager = updateManager,
+                            onDismiss = {
+                                showManualUpdateDialog = false
+                                dismissedUpdateVersion = appUpdateInfo.latestVersionCode
+                            }
+                        )
+                    } else if (showManualUpdateDialog) {
+                        val fallbackInfo = AppUpdateInfo(
+                            latestVersionCode = BuildConfig.VERSION_CODE + 1,
+                            latestVersionName = "Latest",
+                            downloadUrl = SecurityManager.DIRECT_APK_DOWNLOAD_URL,
+                            releaseNotes = "Download the latest PW DHYAN APK from GitHub Releases."
+                        )
+                        GlobalUpdateDialog(
+                            updateInfo = fallbackInfo,
+                            updateManager = updateManager,
+                            onDismiss = { showManualUpdateDialog = false }
                         )
                     }
 

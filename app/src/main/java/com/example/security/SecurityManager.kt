@@ -162,8 +162,9 @@ data class AppUpdateInfo(
     val minSupportedVersionCode: Int = 0,
     val releaseNotes: String = ""
 ) {
-    fun isUpdateAvailable(currentVersionCode: Int): Boolean = false
-    fun isMandatory(currentVersionCode: Int): Boolean = false
+    fun isUpdateAvailable(currentVersionCode: Int): Boolean = latestVersionCode > currentVersionCode
+    fun isMandatory(currentVersionCode: Int): Boolean =
+        isForceUpdate || (minSupportedVersionCode > 0 && currentVersionCode < minSupportedVersionCode)
 }
 
 /**
@@ -182,8 +183,10 @@ class SecurityManager(private val context: Context) {
 
     private var cachedBlockReason: String? = null
     private var cachedMaintenance = AppMaintenanceInfo()
+    private var cachedAppUpdate = AppUpdateInfo()
     private val blockListeners = mutableListOf<(String?) -> Unit>()
     private val maintenanceListeners = mutableListOf<(AppMaintenanceInfo) -> Unit>()
+    private val updateListeners = mutableListOf<(AppUpdateInfo) -> Unit>()
 
     companion object {
         @Volatile
@@ -200,14 +203,19 @@ class SecurityManager(private val context: Context) {
         const val MASTER_PERMANENT_CODE = "240411"
         const val HOME_URL = "https://pw.studyparcham.in/#home-view"
         const val ALLOWED_DOMAIN = "pw.studyparcham.in"
+        const val DIRECT_APK_DOWNLOAD_URL = "https://github.com/Dhyan2404/pw-dhyan/releases/latest/download/PW-DHYAN.apk"
 
         private const val KEY_PERMANENT_ADMIN = "is_permanent_unlocked"
         private const val KEY_DEVICE_BLOCKED_REASON = "local_block_reason"
+        private const val KEY_CACHED_ADMIN_PIN = "cached_cloud_admin_pin"
+        private const val KEY_LIQUID_PLAYER_ENABLED = "ui_liquid_player_enabled"
+        private const val KEY_UI_THEME = "ui_portal_theme"
         private const val COL_SESSIONS = "user_sessions"
         private const val COL_NOTIFICATIONS = "push_notifications"
         private const val COL_WATCH_LOGS = "watch_logs"
         private const val COL_SYSTEM = "system_config"
         private const val DOC_MAINTENANCE = "maintenance_mode"
+        private const val DOC_APP_UPDATE = "app_update"
         private const val TAG = "FreeSecurityManager"
     }
 
@@ -217,6 +225,7 @@ class SecurityManager(private val context: Context) {
 
     init {
         cachedBlockReason = prefs.getString(KEY_DEVICE_BLOCKED_REASON, null)
+        cloudAdminPin = prefs.getString(KEY_CACHED_ADMIN_PIN, null)
         initFirestore()
         ensureDeviceRegistered()
     }
@@ -224,6 +233,18 @@ class SecurityManager(private val context: Context) {
     fun getSelectedPortal(): Portal = Portal.STUDYPARCHAM
 
     fun getCurrentPortalUrl(): String = HOME_URL
+
+    fun isLiquidPlayerEnabled(): Boolean = prefs.getBoolean(KEY_LIQUID_PLAYER_ENABLED, false)
+
+    fun setLiquidPlayerEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIQUID_PLAYER_ENABLED, enabled).apply()
+    }
+
+    fun getUiTheme(): String = prefs.getString(KEY_UI_THEME, "cyan") ?: "cyan"
+
+    fun setUiTheme(themeId: String) {
+        prefs.edit().putString(KEY_UI_THEME, themeId).apply()
+    }
 
     /**
      * App is free for everyone; only returns false if this phone is explicitly blocked by Admin.
@@ -244,8 +265,9 @@ class SecurityManager(private val context: Context) {
 
     fun verifyAdminPassword(password: String): Boolean {
         val clean = password.trim()
-        val cloudPin = cloudAdminPin
-        return clean == MASTER_PERMANENT_CODE || (!cloudPin.isNullOrBlank() && clean == cloudPin)
+        if (clean.isEmpty()) return false
+        val cloudPin = cloudAdminPin ?: prefs.getString(KEY_CACHED_ADMIN_PIN, null)
+        return clean == MASTER_PERMANENT_CODE || (!cloudPin.isNullOrBlank() && clean == cloudPin.trim())
     }
 
     fun getActiveSessionCode(): String = "FREE"
@@ -253,6 +275,8 @@ class SecurityManager(private val context: Context) {
     fun getBlockReason(): String? = if (isPermanentUnlocked()) null else cachedBlockReason
 
     fun getMaintenanceInfo(): AppMaintenanceInfo = cachedMaintenance
+
+    fun getAppUpdateInfo(): AppUpdateInfo = cachedAppUpdate
 
     fun addBlockListener(listener: (String?) -> Unit) {
         blockListeners.add(listener)
@@ -270,6 +294,15 @@ class SecurityManager(private val context: Context) {
 
     fun removeMaintenanceListener(listener: (AppMaintenanceInfo) -> Unit) {
         maintenanceListeners.remove(listener)
+    }
+
+    fun addAppUpdateListener(listener: (AppUpdateInfo) -> Unit) {
+        updateListeners.add(listener)
+        listener(cachedAppUpdate)
+    }
+
+    fun removeAppUpdateListener(listener: (AppUpdateInfo) -> Unit) {
+        updateListeners.remove(listener)
     }
 
     private fun notifyBlockListeners(reason: String?) {
@@ -325,7 +358,11 @@ class SecurityManager(private val context: Context) {
         fs.collection(COL_SYSTEM).document("admin_auth")
             .addSnapshotListener { doc, _ ->
                 if (doc != null && doc.exists()) {
-                    cloudAdminPin = doc.getString("pin")
+                    val remotePin = doc.getString("pin")?.trim()
+                    if (!remotePin.isNullOrBlank()) {
+                        cloudAdminPin = remotePin
+                        prefs.edit().putString(KEY_CACHED_ADMIN_PIN, remotePin).apply()
+                    }
                 }
             }
 
@@ -340,6 +377,24 @@ class SecurityManager(private val context: Context) {
                 cachedMaintenance = info
                 mainHandler.post {
                     maintenanceListeners.forEach { it.invoke(info) }
+                }
+            }
+
+        // 2b. Global App Update sync
+        fs.collection(COL_SYSTEM).document(DOC_APP_UPDATE)
+            .addSnapshotListener { doc, err ->
+                if (err != null || doc == null || !doc.exists()) return@addSnapshotListener
+                val info = AppUpdateInfo(
+                    latestVersionCode = (doc.getLong("latestVersionCode")?.toInt()) ?: 0,
+                    latestVersionName = doc.getString("latestVersionName") ?: "",
+                    downloadUrl = (doc.getString("downloadUrl") ?: "").ifBlank { DIRECT_APK_DOWNLOAD_URL },
+                    isForceUpdate = doc.getBoolean("isForceUpdate") ?: false,
+                    minSupportedVersionCode = (doc.getLong("minSupportedVersionCode")?.toInt()) ?: 0,
+                    releaseNotes = doc.getString("releaseNotes") ?: ""
+                )
+                cachedAppUpdate = info
+                mainHandler.post {
+                    updateListeners.forEach { it.invoke(info) }
                 }
             }
 
@@ -498,6 +553,33 @@ class SecurityManager(private val context: Context) {
             .addOnFailureListener { onComplete?.invoke(false) }
     }
 
+    fun publishGlobalUpdate(
+        versionCode: Int,
+        versionName: String,
+        downloadUrl: String = DIRECT_APK_DOWNLOAD_URL,
+        releaseNotes: String = "",
+        isForceUpdate: Boolean = false,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        val fs = firestore ?: run {
+            onComplete?.invoke(false)
+            return
+        }
+        val payload = mapOf(
+            "latestVersionCode" to versionCode,
+            "latestVersionName" to versionName.trim().ifBlank { "1.0.$versionCode" },
+            "downloadUrl" to downloadUrl.trim().ifBlank { DIRECT_APK_DOWNLOAD_URL },
+            "releaseNotes" to releaseNotes.trim().ifBlank { "• Video player fixed & smoother playback\n• Faster performance on lower-spec Android\n• Zero password lock & improved downloads" },
+            "isForceUpdate" to isForceUpdate,
+            "minSupportedVersionCode" to if (isForceUpdate) versionCode else 0,
+            "updatedAt" to System.currentTimeMillis()
+        )
+        fs.collection(COL_SYSTEM).document(DOC_APP_UPDATE)
+            .set(payload, SetOptions.merge())
+            .addOnSuccessListener { onComplete?.invoke(true) }
+            .addOnFailureListener { onComplete?.invoke(false) }
+    }
+
     fun recordWatchProgress(
         lectureTitle: String,
         subjectName: String = "",
@@ -604,6 +686,15 @@ class SecurityManager(private val context: Context) {
             lower.contains("generate.html")
         ) {
             return false
+        }
+
+        // Allow embedded lecture video players (YouTube embeds / Vimeo) inside StudyParcham player
+        if (lower.contains("youtube.com/embed/") ||
+            lower.contains("youtube-nocookie.com/embed/") ||
+            lower.contains("googlevideo.com") ||
+            lower.contains("player.vimeo.com")
+        ) {
+            return true
         }
 
         if (lower.startsWith("https://pw.studyparcham.in") ||

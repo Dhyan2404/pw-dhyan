@@ -4,7 +4,10 @@ import android.webkit.WebView
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,6 +44,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +65,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.download.DownloadedFilesManager
 import com.example.download.DownloadedItem
+import com.example.script.ScriptManager
+import com.example.security.SecurityManager
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.DarkSurface
@@ -69,15 +77,31 @@ import com.example.ui.theme.GoldenAccent
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 
+private data class PortalThemeOption(val id: String, val label: String, val color: Color)
+
+private val PORTAL_THEME_OPTIONS = listOf(
+    PortalThemeOption("cyan", "Cyan", Color(0xFF38BDF8)),
+    PortalThemeOption("emerald", "Emerald", Color(0xFF10B981)),
+    PortalThemeOption("gold", "Gold", Color(0xFFFBBF24)),
+    PortalThemeOption("violet", "Violet", Color(0xFFA855F7)),
+    PortalThemeOption("rose", "Rose", Color(0xFFF43F5E)),
+    PortalThemeOption("platinum", "Light", Color(0xFFE2E8F0))
+)
+
 @Composable
 fun AppSettingsDialog(
     webView: WebView?,
+    securityManager: SecurityManager,
+    scriptManager: ScriptManager,
     onOpenDownloads: () -> Unit,
     onOpenAdminControl: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onReloadPortal: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    var liquidPlayerEnabled by remember { mutableStateOf(securityManager.isLiquidPlayerEnabled()) }
+    var selectedTheme by remember { mutableStateOf(securityManager.getUiTheme()) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -86,13 +110,14 @@ fun AppSettingsDialog(
             border = BorderStroke(1.dp, GlassBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(12.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Header
                 Row(
@@ -291,7 +316,151 @@ fun AppSettingsDialog(
                     }
                 }
 
-                // Section 3: Quick Actions (Reload, Clear Cache & Admin Control)
+                // Section 2b: Player & UI Theme Options
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "PLAYER & UI THEME",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = CyberCyan,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    )
+
+                    // Optional Liquid Glass Player Toggle
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = DarkSurfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, if (liquidPlayerEnabled) CyberCyan.copy(alpha = 0.6f) else GlassBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Liquid Glass Player (Optional)",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                                Text(
+                                    text = if (liquidPlayerEnabled) "Glass overlay active on player" else "Fast Native Player (Best for low-spec phones)",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = if (liquidPlayerEnabled) CyberCyan else EmeraldSuccess,
+                                        fontSize = 10.5.sp
+                                    )
+                                )
+                            }
+                            Switch(
+                                checked = liquidPlayerEnabled,
+                                onCheckedChange = { checked ->
+                                    liquidPlayerEnabled = checked
+                                    securityManager.setLiquidPlayerEnabled(checked)
+                                    Toast.makeText(
+                                        context,
+                                        if (checked) "Liquid Glass Player enabled (reload video if open)" else "Fast Native Player enabled",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CyberCyan
+                                )
+                            )
+                        }
+                    }
+
+                    // UI Theme Accent Picker
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = DarkSurfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "UI Accent Theme",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                PORTAL_THEME_OPTIONS.forEach { opt ->
+                                    val isSelected = selectedTheme == opt.id
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .clickable {
+                                                selectedTheme = opt.id
+                                                securityManager.setUiTheme(opt.id)
+                                                webView?.let { scriptManager.applyTheme(it, opt.id) }
+                                            }
+                                            .padding(horizontal = 2.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .background(opt.color, CircleShape)
+                                                .border(
+                                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                                                    shape = CircleShape
+                                                )
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = opt.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = if (isSelected) opt.color else TextMuted,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 3: Quick Actions (Update, Reload, Cache & Control)
+                Button(
+                    onClick = onCheckUpdate,
+                    colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.16f)),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = "Check Update",
+                        tint = CyberCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Check Global Update",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = CyberCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

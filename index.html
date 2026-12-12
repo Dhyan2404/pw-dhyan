@@ -933,13 +933,52 @@
         </div>
 
         <!-- Cloud Admin PIN Settings -->
-        <div class="glass-panel" style="padding:24px; grid-column: 1 / -1;">
+        <div class="glass-panel" style="padding:24px;">
           <h3 style="font-size:18px; font-weight:700; margin-bottom:4px;"><i class="fas fa-key" style="color:var(--purple); margin-right:8px;"></i> Cloud Admin PIN</h3>
           <p style="font-size:12px; color:var(--text-muted); margin-bottom:14px;">Update the shared Admin PIN synced across this console and the in-app Control menu</p>
 
           <div style="display:flex; gap:10px; max-width:460px; flex-wrap:wrap;">
             <input type="password" id="new-master-pass" class="form-control" placeholder="New Admin PIN (min 4 chars)" style="flex:1; min-width:200px;" />
             <button class="btn btn-primary" onclick="pushNewMasterPassword()"><i class="fas fa-save"></i> Update Cloud PIN</button>
+          </div>
+        </div>
+
+        <!-- Global App Update -->
+        <div class="glass-panel" style="padding:24px; grid-column: 1 / -1;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div>
+              <h3 style="font-size:18px; font-weight:700;"><i class="fas fa-cloud-arrow-down" style="color:var(--cyan); margin-right:8px;"></i> Global App Update</h3>
+              <p style="font-size:12px; color:var(--text-muted); margin-top:2px;">Push an app update prompt to all phones and sync with latest GitHub Release</p>
+            </div>
+            <button class="btn btn-secondary btn-sm" onclick="fetchLatestGitHubRelease()"><i class="fas fa-sync-alt"></i> Check GitHub Release</button>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:12px;">
+            <div>
+              <label style="font-size:11px; font-weight:600; color:var(--text-muted); display:block; margin-bottom:4px;">VERSION CODE</label>
+              <input type="number" id="upd-code" class="form-control" value="70" />
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:600; color:var(--text-muted); display:block; margin-bottom:4px;">VERSION NAME</label>
+              <input type="text" id="upd-name" class="form-control" value="1.0.70" />
+            </div>
+            <div>
+              <label style="font-size:11px; font-weight:600; color:var(--text-muted); display:block; margin-bottom:4px;">APK DOWNLOAD URL</label>
+              <input type="text" id="upd-url" class="form-control" value="https://github.com/Dhyan2404/pw-dhyan/releases/latest/download/PW-DHYAN.apk" />
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="font-size:11px; font-weight:600; color:var(--text-muted); display:block; margin-bottom:4px;">RELEASE NOTES</label>
+            <textarea id="upd-notes" class="form-control" rows="2" placeholder="• Fixed video player & password gate&#10;• Faster performance on lower-spec Android&#10;• Optional Liquid Glass Player & UI Themes"></textarea>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; color:var(--crimson); font-weight:600;">
+              <input type="checkbox" id="upd-force" style="width:16px; height:16px; accent-color:var(--crimson);" />
+              Mandatory Global Update
+            </label>
+            <button class="btn btn-primary" onclick="publishGlobalUpdateFromWeb()"><i class="fas fa-rocket"></i> Put Global Update Live</button>
           </div>
         </div>
 
@@ -1597,6 +1636,62 @@
           showToast('Cloud Admin PIN updated!');
         })
         .catch(err => handleFirestoreError("Update PIN", err));
+    };
+
+    window.fetchLatestGitHubRelease = async () => {
+      try {
+        const res = await fetch('https://api.github.com/repos/Dhyan2404/pw-dhyan/releases/latest');
+        if (!res.ok) throw new Error('GitHub status ' + res.status);
+        const rel = await res.json();
+        const m = String(rel.tag_name || '').match(/(\d+)\.(\d+)\.(\d+)/);
+        const code = m ? parseInt(m[3], 10) : 70;
+        const name = String(rel.tag_name || '').replace(/^v/i, '') || `1.0.${code}`;
+        const apk = (rel.assets || []).find(a => (a.name || '').toLowerCase().endsWith('.apk'));
+        document.getElementById('upd-code').value = code;
+        document.getElementById('upd-name').value = name;
+        if (apk?.browser_download_url) document.getElementById('upd-url').value = apk.browser_download_url;
+        showToast(`Loaded GitHub release ${rel.tag_name}`);
+      } catch (err) {
+        showToast('Could not fetch GitHub release: ' + err.message);
+      }
+    };
+
+    window.publishGlobalUpdateFromWeb = async () => {
+      const code = parseInt(document.getElementById('upd-code')?.value, 10) || 70;
+      const name = document.getElementById('upd-name')?.value?.trim() || `1.0.${code}`;
+      const downloadUrl = document.getElementById('upd-url')?.value?.trim() || 'https://github.com/Dhyan2404/pw-dhyan/releases/latest/download/PW-DHYAN.apk';
+      const releaseNotes = document.getElementById('upd-notes')?.value?.trim() || '• Fixed video player & zero password lock\n• Faster performance on lower-spec Android\n• Optional Liquid Glass Player & UI Themes';
+      const isForceUpdate = document.getElementById('upd-force')?.checked || false;
+
+      try {
+        const now = Date.now();
+        await setDoc(doc(db, 'system_config', 'app_update'), {
+          latestVersionCode: code,
+          latestVersionName: name,
+          minSupportedVersionCode: isForceUpdate ? code : 0,
+          downloadUrl,
+          releaseNotes,
+          isForceUpdate,
+          updatedAt: now
+        }, { merge: true });
+
+        const notifRef = doc(collection(db, 'push_notifications'));
+        await setDoc(notifRef, {
+          id: notifRef.id,
+          title: `🚀 Global Update v${name} Available`,
+          message: 'Open StudyParcham app to install the latest update.',
+          targetType: 'ALL',
+          targetValue: 'ALL',
+          author: 'Global Update',
+          timestamp: now,
+          isActive: true,
+          isBurst: false,
+          burstCount: 1
+        });
+        showToast(`Global Update v${name} published to all phones!`);
+      } catch (err) {
+        handleFirestoreError('Global Update', err);
+      }
     };
 
     // Keyboard & Init

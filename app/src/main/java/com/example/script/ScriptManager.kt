@@ -3,25 +3,25 @@ package com.example.script
 import android.content.Context
 import android.util.Log
 import android.webkit.WebView
+import com.example.security.SecurityManager
 
 class ScriptManager(private val context: Context) {
     companion object {
         private const val TAG = "ScriptManager"
         private const val MASTERKEY_PATH = "scripts/masterkey.js"
-        private const val LIQUID_PLAYER_PATH = "scripts/liquid_player.js"
+        private const val FAST_PLAYER_PATH = "scripts/liquid_player.js"
+        private const val LIQUID_GLASS_PLAYER_PATH = "scripts/liquid_player_glass.js"
     }
 
     private var masterkeyCache: String? = null
-    private var liquidPlayerCache: String? = null
+    private var fastPlayerCache: String? = null
+    private var liquidGlassPlayerCache: String? = null
 
     var lastInjectionTime: Long = 0
         private set
     var injectionCount: Int = 0
         private set
 
-    /**
-     * Loads the StudyParcham portal script from assets.
-     */
     fun getMasterkeyScript(): String {
         return masterkeyCache ?: run {
             try {
@@ -35,44 +35,82 @@ class ScriptManager(private val context: Context) {
         }
     }
 
-    /**
-     * Loads the Liquid Glass Player script from assets (for StudyParcham player routes).
-     */
-    fun getLiquidPlayerScript(): String {
-        return liquidPlayerCache ?: run {
+    fun getFastPlayerScript(): String {
+        return fastPlayerCache ?: run {
             try {
-                context.assets.open(LIQUID_PLAYER_PATH).bufferedReader().use { it.readText() }.also {
-                    liquidPlayerCache = it
+                context.assets.open(FAST_PLAYER_PATH).bufferedReader().use { it.readText() }.also {
+                    fastPlayerCache = it
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to read $LIQUID_PLAYER_PATH", e)
+                Log.e(TAG, "Failed to read $FAST_PLAYER_PATH", e)
                 ""
             }
         }
     }
 
-    /**
-     * Checks if current URL is a StudyParcham video player route.
-     */
+    fun getLiquidGlassPlayerScript(): String {
+        return liquidGlassPlayerCache ?: run {
+            try {
+                context.assets.open(LIQUID_GLASS_PLAYER_PATH).bufferedReader().use { it.readText() }.also {
+                    liquidGlassPlayerCache = it
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to read $LIQUID_GLASS_PLAYER_PATH", e)
+                ""
+            }
+        }
+    }
+
     fun isPlayerRoute(url: String?): Boolean {
         val u = url?.lowercase() ?: return false
         return u.contains("/player") ||
-                u.contains("player?") ||
-                u.contains("/watch") ||
-                u.contains("watch?")
+            u.contains("player?") ||
+            u.contains("player.html") ||
+            u.contains("/watch") ||
+            u.contains("watch?")
+    }
+
+    fun applyTheme(webView: WebView, themeId: String) {
+        val safeTheme = themeId.replace("'", "")
+        webView.post {
+            webView.evaluateJavascript(
+                """
+                (function() {
+                    try {
+                        localStorage.setItem('lq_portal_theme', '$safeTheme');
+                        localStorage.setItem('lq_player_theme', '$safeTheme');
+                        if (typeof window.applyPortalTheme === 'function') {
+                            window.applyPortalTheme('$safeTheme');
+                        }
+                    } catch(e) {}
+                })();
+                """.trimIndent(),
+                null
+            )
+        }
     }
 
     /**
      * Injects StudyParcham scripts for the given URL.
-     * - masterkey.js: Always injected on StudyParcham pages for free access, ad/popup blocking & UI.
-     * - liquid_player.js: Strictly injected ONLY on player routes (/player, /watch).
+     * - masterkey.js: Injected on StudyParcham pages for free access, popup blocking & UI theme.
+     * - On /player routes: injects either full Liquid Glass Player (when enabled in Settings)
+     *   or the ultra-fast Native Player Companion (default for lower-spec Android).
      */
     fun injectForUrl(webView: WebView, url: String?, onResult: ((Boolean) -> Unit)? = null) {
         val currentUrl = (url ?: webView.url)?.lowercase() ?: ""
         val isPlayer = isPlayerRoute(currentUrl)
+        val securityManager = SecurityManager.getInstance(context)
+        val selectedTheme = securityManager.getUiTheme()
+        val useLiquidPlayer = securityManager.isLiquidPlayerEnabled()
         val masterkey = getMasterkeyScript()
 
         webView.post {
+            // Sync selected UI theme before running scripts
+            webView.evaluateJavascript(
+                "try{localStorage.setItem('lq_portal_theme','$selectedTheme');localStorage.setItem('lq_player_theme','$selectedTheme');}catch(e){}",
+                null
+            )
+
             if (masterkey.isNotBlank()) {
                 webView.evaluateJavascript(
                     """
@@ -89,22 +127,21 @@ class ScriptManager(private val context: Context) {
             }
 
             if (isPlayer) {
-                val liquidPlayer = getLiquidPlayerScript()
-                if (liquidPlayer.isNotBlank()) {
+                val playerScript = if (useLiquidPlayer) getLiquidGlassPlayerScript() else getFastPlayerScript()
+                if (playerScript.isNotBlank()) {
                     webView.evaluateJavascript(
                         """
                         (function() {
                             try {
-                                $liquidPlayer
+                                $playerScript
                             } catch(e) {
-                                console.error('[LiquidPlayer Injection Error]:', e);
+                                console.error('[Player Script Error]:', e);
                             }
                         })();
                         """.trimIndent()
-                    ) { result ->
+                    ) { _ ->
                         lastInjectionTime = System.currentTimeMillis()
                         injectionCount++
-                        Log.d(TAG, "LiquidPlayer injected on player route (#$injectionCount), result: $result")
                         onResult?.invoke(true)
                     }
                 } else {
@@ -118,27 +155,20 @@ class ScriptManager(private val context: Context) {
         }
     }
 
-    fun injectAll(webView: WebView, onResult: ((Boolean) -> Unit)? = null) {
-        injectForUrl(webView, webView.url, onResult)
-    }
-
-    /**
-     * Injects early portal script on onPageStarted so popups, lock screens,
-     * and auth endpoints are intercepted before the DOM renders.
-     */
     fun injectPreloadSecurity(webView: WebView, url: String? = null) {
         val masterkey = getMasterkeyScript()
         if (masterkey.isBlank()) return
+        val selectedTheme = SecurityManager.getInstance(context).getUiTheme()
 
         webView.post {
             webView.evaluateJavascript(
                 """
                 (function() {
                     try {
+                        localStorage.setItem('lq_portal_theme', '$selectedTheme');
+                        localStorage.setItem('lq_player_theme', '$selectedTheme');
                         $masterkey
-                    } catch(e) {
-                        console.warn('[Preload Warning]:', e);
-                    }
+                    } catch(e) {}
                 })();
                 """.trimIndent(),
                 null

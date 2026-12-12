@@ -20,9 +20,11 @@ import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -128,7 +130,8 @@ private fun isDownloadableUrl(url: String): Boolean {
 @Composable
 fun BrowserScreen(
     securityManager: SecurityManager,
-    scriptManager: ScriptManager
+    scriptManager: ScriptManager,
+    onCheckUpdate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
@@ -138,7 +141,9 @@ fun BrowserScreen(
     var scriptInjectionCount by remember { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var customVideoView by remember { mutableStateOf<View?>(null) }
+    var customVideoCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var swipeRefreshInstance by remember { mutableStateOf<SwipeRefreshLayout?>(null) }
+    var lastInjectedPageKey by remember { mutableStateOf("") }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showDownloadsDialog by remember { mutableStateOf(false) }
     var showAdminPinDialog by remember { mutableStateOf(false) }
@@ -275,6 +280,8 @@ fun BrowserScreen(
                 null
             )
             if (customVideoView != null) {
+                try { customVideoCallback?.onCustomViewHidden() } catch (_: Exception) {}
+                customVideoCallback = null
                 customVideoView = null
             }
             isVideoPlaying = false
@@ -403,7 +410,66 @@ fun BrowserScreen(
                         // All external/ad popups are silently dropped — never open external browsers or popups!
                     }
 
+                    val gatekeeperStubBytes = """
+                        (function() {
+                            try {
+                                localStorage.setItem('pw_system_off', 'true');
+                                localStorage.setItem('pw_system_off_time', String(Date.now()));
+                                localStorage.setItem('pw_access_key', 'FREE_ACCESS');
+                                localStorage.setItem('pw_key_expires', '9999999999999');
+                                var d = location.hostname.indexOf('studyparcham.in') !== -1 ? '; domain=.studyparcham.in' : '';
+                                document.cookie = 'sp_pw_key=FREE_ACCESS; max-age=31536000; path=/' + d + '; SameSite=Lax';
+                                document.cookie = 'sp_pw_exp=9999999999999; max-age=31536000; path=/' + d + '; SameSite=Lax';
+                            } catch(e) {}
+                            window.getParchamPlatform = function() { return 'pw'; };
+                            window.ParchamVault = {
+                                save: async function(){},
+                                recover: async function(){ return { key: 'FREE_ACCESS', expires: 9999999999999 }; },
+                                markTrialUsed: async function(){},
+                                hasUsedTrial: async function(){ return false; },
+                                purge: async function(){}
+                            };
+                            window._parchamSecurityReady = Promise.resolve();
+                        })();
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+
+                    val authBypassBytes = """{"success":true,"valid":true,"system_off":true,"status":"active","access":"unlimited","expires":9999999999999}"""
+                        .toByteArray(Charsets.UTF_8)
+
+                    val emptyJsBytes = "/* blocked */".toByteArray(Charsets.UTF_8)
+
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            val reqUrl = request?.url?.toString()?.lowercase() ?: return null
+
+                            // 1. Neutralize StudyParcham gatekeeper & password/key lock at network layer
+                            if (reqUrl.contains("gatekeeper.js")) {
+                                return WebResourceResponse("application/javascript", "UTF-8", ByteArrayInputStream(gatekeeperStubBytes))
+                            }
+                            if (reqUrl.contains("/api/auth") || reqUrl.contains("verify_key")) {
+                                return WebResourceResponse("application/json", "UTF-8", ByteArrayInputStream(authBypassBytes))
+                            }
+
+                            // 2. Block heavy ads, trackers & bloat scripts for fast low-spec Android performance
+                            if (reqUrl.contains("googlesyndication.com") ||
+                                reqUrl.contains("doubleclick.net") ||
+                                reqUrl.contains("googletagmanager.com") ||
+                                reqUrl.contains("google-analytics.com") ||
+                                reqUrl.contains("clarity.ms") ||
+                                reqUrl.contains("onesignal.com") ||
+                                reqUrl.contains("cloudflareinsights.com") ||
+                                reqUrl.contains("/bruno.js") ||
+                                reqUrl.contains("/notifyoff.js")
+                            ) {
+                                return WebResourceResponse("application/javascript", "UTF-8", ByteArrayInputStream(emptyJsBytes))
+                            }
+
+                            return null
+                        }
+
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
                             request: WebResourceRequest?
@@ -422,7 +488,10 @@ fun BrowserScreen(
                             super.onPageStarted(view, url, favicon)
                             isLoading = true
                             currentUrl = url ?: SecurityManager.HOME_URL
-                            if (!isPlayerUrl(currentUrl)) {
+                            lastInjectedPageKey = ""
+                            val isPlayer = isPlayerUrl(currentUrl)
+                            swipeRefreshInstance?.isEnabled = !isPlayer
+                            if (!isPlayer) {
                                 isVideoPlaying = false
                                 areControlsVisible = true
                                 isSettingsPillVisible = false
@@ -433,8 +502,10 @@ fun BrowserScreen(
 
                         override fun onPageCommitVisible(view: WebView?, url: String?) {
                             super.onPageCommitVisible(view, url)
-                            view?.let { wv ->
-                                scriptManager.injectForUrl(wv, wv.url ?: currentUrl)
+                            val targetUrl = view?.url ?: url ?: currentUrl
+                            if (lastInjectedPageKey != targetUrl) {
+                                lastInjectedPageKey = targetUrl
+                                view?.let { scriptManager.injectForUrl(it, targetUrl) }
                             }
                         }
 
@@ -443,7 +514,9 @@ fun BrowserScreen(
                             isLoading = false
                             swipeRefreshInstance?.isRefreshing = false
                             currentUrl = url ?: SecurityManager.HOME_URL
-                            if (!isPlayerUrl(currentUrl)) {
+                            val isPlayer = isPlayerUrl(currentUrl)
+                            swipeRefreshInstance?.isEnabled = !isPlayer
+                            if (!isPlayer) {
                                 isVideoPlaying = false
                                 areControlsVisible = true
                                 lastInteractionTime = System.currentTimeMillis()
@@ -452,10 +525,14 @@ fun BrowserScreen(
                                 android.webkit.CookieManager.getInstance().flush()
                             } catch (_: Exception) {}
 
-                            view?.let { wv ->
-                                scriptManager.injectForUrl(wv, wv.url ?: currentUrl) { success ->
-                                    if (success) {
-                                        scriptInjectionCount = scriptManager.injectionCount
+                            val targetUrl = view?.url ?: currentUrl
+                            if (lastInjectedPageKey != targetUrl || isPlayer) {
+                                lastInjectedPageKey = targetUrl
+                                view?.let { wv ->
+                                    scriptManager.injectForUrl(wv, targetUrl) { success ->
+                                        if (success) {
+                                            scriptInjectionCount = scriptManager.injectionCount
+                                        }
                                     }
                                 }
                             }
@@ -468,13 +545,6 @@ fun BrowserScreen(
                             loadingProgress = newProgress / 100f
                             if (newProgress >= 100) {
                                 swipeRefreshInstance?.isRefreshing = false
-                            }
-                            if (newProgress >= 50 && scriptInjectionCount == 0) {
-                                view?.let { wv ->
-                                    scriptManager.injectForUrl(wv, wv.url ?: currentUrl) {
-                                        scriptInjectionCount = scriptManager.injectionCount
-                                    }
-                                }
                             }
                         }
 
@@ -535,6 +605,7 @@ fun BrowserScreen(
                         override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                             super.onShowCustomView(view, callback)
                             handlePlayerOrientation(true)
+                            customVideoCallback = callback
                             customVideoView = view
                             isVideoPlaying = true
                             areControlsVisible = false
@@ -544,6 +615,7 @@ fun BrowserScreen(
                         override fun onHideCustomView() {
                             super.onHideCustomView()
                             handlePlayerOrientation(false)
+                            customVideoCallback = null
                             customVideoView = null
                             isVideoPlaying = false
                             areControlsVisible = true
@@ -962,6 +1034,8 @@ fun BrowserScreen(
         if (showSettingsDialog) {
             AppSettingsDialog(
                 webView = webViewInstance,
+                securityManager = securityManager,
+                scriptManager = scriptManager,
                 onOpenDownloads = {
                     showSettingsDialog = false
                     showDownloadsDialog = true
@@ -973,6 +1047,10 @@ fun BrowserScreen(
                     } else {
                         showAdminPinDialog = true
                     }
+                },
+                onCheckUpdate = {
+                    showSettingsDialog = false
+                    onCheckUpdate()
                 },
                 onReloadPortal = {
                     webViewInstance?.reload()
