@@ -11,11 +11,13 @@ class ScriptManager(private val context: Context) {
         private const val MASTERKEY_PATH = "scripts/masterkey.js"
         private const val FAST_PLAYER_PATH = "scripts/liquid_player.js"
         private const val LIQUID_GLASS_PLAYER_PATH = "scripts/liquid_player_glass.js"
+        private const val DOCK_SCRIPT_PATH = "scripts/pw_dock.js"
     }
 
     private var masterkeyCache: String? = null
     private var fastPlayerCache: String? = null
     private var liquidGlassPlayerCache: String? = null
+    private var dockScriptCache: String? = null
 
     var lastInjectionTime: Long = 0
         private set
@@ -56,6 +58,19 @@ class ScriptManager(private val context: Context) {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to read $LIQUID_GLASS_PLAYER_PATH", e)
+                ""
+            }
+        }
+    }
+
+    fun getDockScript(): String {
+        return dockScriptCache ?: run {
+            try {
+                context.assets.open(DOCK_SCRIPT_PATH).bufferedReader().use { it.readText() }.also {
+                    dockScriptCache = it
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to read $DOCK_SCRIPT_PATH", e)
                 ""
             }
         }
@@ -148,9 +163,28 @@ class ScriptManager(private val context: Context) {
                     onResult?.invoke(true)
                 }
             } else {
-                lastInjectionTime = System.currentTimeMillis()
-                injectionCount++
-                onResult?.invoke(true)
+                val dockScript = getDockScript()
+                if (dockScript.isNotBlank()) {
+                    webView.evaluateJavascript(
+                        """
+                        (function() {
+                            try {
+                                $dockScript
+                            } catch(e) {
+                                console.error('[Dock Script Error]:', e);
+                            }
+                        })();
+                        """.trimIndent()
+                    ) { _ ->
+                        lastInjectionTime = System.currentTimeMillis()
+                        injectionCount++
+                        onResult?.invoke(true)
+                    }
+                } else {
+                    lastInjectionTime = System.currentTimeMillis()
+                    injectionCount++
+                    onResult?.invoke(true)
+                }
             }
         }
     }
